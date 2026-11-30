@@ -1,0 +1,122 @@
+export const maxFileBytes = 500_000;
+export const maxRows = 2_000;
+
+const customerId = /^CUS-\d{4}$/;
+const orderId = /^ORD-\d{4}$/;
+const regions = new Set(["North", "Midlands", "East", "South", "West"]);
+const services = new Set(["standard", "priority"]);
+
+const customerFields = [
+  ["id", "string", (value) => customerId.test(value), "Use CUS- followed by four digits."],
+  ["name", "string", (value) => value.length <= 100, "Use a name of at most 100 characters."],
+  ["region", "string", (value) => regions.has(value), "Use North, Midlands, East, South or West."]
+];
+
+const orderFields = [
+  ["id", "string", (value) => orderId.test(value), "Use ORD- followed by four digits."],
+  ["customerId", "string", (value) => customerId.test(value), "Use CUS- followed by four digits."],
+  ["units", "number", (value) => Number.isSafeInteger(value) && value >= 1 && value <= 10_000,
+    "Use a whole number from 1 to 10,000."],
+  ["shipDate", "string", isCalendarDate, "Use a real calendar date in YYYY-MM-DD format."],
+  ["service", "string", (value) => services.has(value), "Use standard or priority."]
+];
+
+function isCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function readRows(bytes, name) {
+  if (bytes.byteLength > maxFileBytes) throw new Error(`${name} exceeds 500 KB.`);
+  let rows;
+  try {
+    rows = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error(`${name} must contain valid UTF-8 JSON.`);
+  }
+  if (!Array.isArray(rows)) throw new Error(`${name} must contain a JSON array.`);
+  if (rows.length > maxRows) throw new Error(`${name} exceeds 2,000 rows.`);
+
+  // Keep input and exported JSON within the same numeric and nesting limits.
+  const pending = [[rows, 0]];
+  while (pending.length) {
+    const [value, depth] = pending.pop();
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new Error(`${name} contains a number outside the supported range.`);
+    }
+    if (value === null || typeof value !== "object") continue;
+    if (depth >= 24) throw new Error(`${name} exceeds 24 levels of nesting.`);
+    for (const child of Object.values(value)) pending.push([child, depth + 1]);
+  }
+  return rows;
+}
+
+function countsById(rows, pattern) {
+  const counts = new Map();
+  for (const row of rows) {
+    const id = row?.id;
+    if (typeof id === "string" && pattern.test(id)) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function checkFields(record, fields, counts) {
+  if (record === null || Array.isArray(record) || typeof record !== "object") {
+    return [{ field: "row", code: "type", message: "This row must be a JSON object." }];
+  }
+  const issues = [];
+  for (const [field, type, valid, message] of fields) {
+    const value = record[field];
+    if (!Object.hasOwn(record, field) || value == null || (typeof value === "string" && !value.trim())) {
+      issues.push({ field, code: "required", message: "This field is required." });
+    } else if (typeof value !== type) {
+      issues.push({ field, code: "type", message: `Expected a ${type}.` });
+    } else if (!valid(value)) {
+      issues.push({ field, code: "value", message });
+    }
+  }
+  if (counts.get(record.id) > 1) {
+    issues.push({ field: "id", code: "duplicate", message: "This ID appears more than once in the file." });
+  }
+  return issues;
+}
+
+export function validateBatch(customers, orders) {
+  const accepted = { customers: [], orders: [] };
+  const rejected = { customers: [], orders: [] };
+  const customerCounts = countsById(customers, customerId);
+  const orderCounts = countsById(orders, orderId);
+  const acceptedCustomerIds = new Set();
+
+  customers.forEach((record, index) => {
+    const issues = checkFields(record, customerFields, customerCounts);
+    if (issues.length) {
+      rejected.customers.push({ row: index + 1, record, issues });
+    } else {
+      accepted.customers.push(record);
+      acceptedCustomerIds.add(record.id);
+    }
+  });
+
+  orders.forEach((record, index) => {
+    const issues = checkFields(record, orderFields, orderCounts);
+    const id = record?.customerId;
+    if (typeof id === "string" && customerId.test(id) && !acceptedCustomerIds.has(id)) {
+      issues.push(customerCounts.has(id)
+        ? { field: "customerId", code: "customer-rejected", message: "This customer has errors in customers.json." }
+        : { field: "customerId", code: "customer-missing", message: "This customer ID is missing from customers.json." });
+    }
+    if (issues.length) rejected.orders.push({ row: index + 1, record, issues });
+    else accepted.orders.push(record);
+  });
+
+  const pass = rejected.customers.length + rejected.orders.length === 0;
+  return { pass, accepted, rejected };
+}
+
+export function asJson(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}

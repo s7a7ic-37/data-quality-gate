@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Validate customer and order batches before import. Review row-level errors and download accepted and rejected records.">
+  <title>Data Quality Gate</title>
+  <script src="theme.js"></script>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="layout topbar-inner">
+      <a href="https://portfolio.artemislab.co.uk/#projects">← Portfolio</a>
+      <a href="#batch-files">Check a batch</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <header class="intro">
+      <h1>Data Quality Gate</h1>
+      <p>Check customer and order files before importing a batch. Find bad rows and download the records that are ready.</p>
+    </header>
+
+    <div class="workspace">
+      <section class="batch panel" id="batch-files" aria-labelledby="batch-heading">
+        <h2 id="batch-heading">Batch files</h2>
+        <p class="muted" id="file-help">Choose two JSON files. Files stay in your browser. Up to 2,000 rows and 500 KB per file.</p>
+        <form id="batch-form" aria-describedby="file-help">
+          <label for="customers-file">Customers JSON</label>
+          <input type="file" id="customers-file" accept=".json,application/json">
+          <label for="orders-file">Orders JSON</label>
+          <input type="file" id="orders-file" accept=".json,application/json">
+          <div class="actions">
+            <button id="check-files" type="submit" disabled>Check files</button>
+            <button id="run-sample" class="secondary" type="button">Run sample</button>
+          </div>
+        </form>
+        <details class="rules">
+          <summary>File format and rules</summary>
+          <p>Customers require <code>id</code>, <code>name</code> (1–100 characters) and <code>region</code> (North, Midlands, East, South or West). IDs use <code>CUS-0000</code> format.</p>
+          <p>Orders require <code>id</code> in <code>ORD-0000</code> format, <code>customerId</code>, <code>units</code> (1–10,000 whole units), <code>shipDate</code> (YYYY-MM-DD) and <code>service</code> (standard or priority).</p>
+          <p>Every occurrence of a duplicate ID is rejected. An order must link to a customer that passed this batch.</p>
+          <a href="sample/customers.json" download>Sample customers JSON</a>
+          <a href="sample/orders.json" download>Sample orders JSON</a>
+        </details>
+      </section>
+
+      <section class="result panel" aria-labelledby="result-heading">
+        <h2 id="result-heading">Batch result</h2>
+        <p id="status" class="status" role="status">Loading the sample batch…</p>
+        <div id="result" hidden>
+          <dl class="totals">
+            <div><dt>Accepted</dt><dd id="accepted-count"></dd></div>
+            <div><dt>Rejected</dt><dd id="rejected-count"></dd></div>
+          </dl>
+          <table class="breakdown">
+            <caption class="visually-hidden">Results by file</caption>
+            <thead><tr><th scope="col">File</th><th scope="col">Accepted</th><th scope="col">Rejected</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Customers</th><td id="accepted-customers"></td><td id="rejected-customers"></td></tr>
+              <tr><th scope="row">Orders</th><td id="accepted-orders"></td><td id="rejected-orders"></td></tr>
+            </tbody>
+          </table>
+          <div class="actions exports">
+            <button id="export-accepted" type="button">Download accepted</button>
+            <button id="export-rejected" class="secondary" type="button">Download rejected</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="review panel" id="review" aria-labelledby="review-heading" hidden>
+      <div class="review-heading">
+        <div>
+          <h2 id="review-heading">Rejected rows</h2>
+          <p class="muted" id="row-count" role="status"></p>
+        </div>
+        <div class="filter">
+          <label for="file-filter">File</label>
+          <select id="file-filter">
+            <option value="all">Both files</option>
+            <option value="customers">Customers</option>
+            <option value="orders">Orders</option>
+          </select>
+        </div>
+      </div>
+      <p id="empty-rows" class="muted" hidden>No rejected rows in this view.</p>
+      <ul class="findings" id="findings"></ul>
+      <nav class="pagination" id="pagination" aria-label="Rejected row pages" hidden>
+        <button id="previous-page" class="secondary" type="button">Previous</button>
+        <p id="page-label"></p>
+        <button id="next-page" class="secondary" type="button">Next</button>
+      </nav>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

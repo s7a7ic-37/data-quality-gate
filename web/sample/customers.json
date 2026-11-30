@@ -1,0 +1,16 @@
+[
+  { "id": "CUS-1001", "name": "Oakbridge Foods", "region": "North" },
+  { "id": "CUS-1002", "name": "Fern & Field Supplies", "region": "Midlands" },
+  { "id": "CUS-1003", "name": "Eastmere Grocers", "region": "East" },
+  { "id": "CUS-1004", "name": "Willow Street Kitchen", "region": "South" },
+  { "id": "CUS-1005", "name": "Stonebrook Market", "region": "West" },
+  { "id": "CUS-1006", "name": "Northbank Pantry", "region": "North" },
+  { "id": "CUS-1007", "name": "Moorland Farm Shop", "region": "Midlands" },
+  { "id": "CUS-1008", "name": "Bay Orchard Retail", "region": "South" },
+  { "id": "CUS-1009", "name": "Alder Kitchen Group", "region": "East" },
+  { "id": "CUS-1010", "region": "North" },
+  { "id": "CUS-1011", "name": "Quarry Food Store", "region": "Central" },
+  { "id": "CUS-1012", "name": "Maple Supply Company", "region": "West" },
+  { "id": "CUS-1012", "name": "Maple Supply Company", "region": "North" },
+  { "id": "CUS-1013", "name": 1013, "region": "South" }
+]
