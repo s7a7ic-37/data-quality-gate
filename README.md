@@ -2,6 +2,8 @@
 
 Check a batch of customers and orders before importing it. Review problems by file and row, then download the accepted records or the full list of rejected rows. The sample batch represents a fictional food distributor.
 
+[Live demo](https://data-quality.artemislab.co.uk/)
+
 The check requires valid field types, complete records and unique IDs. An order passes only if its customer passes the same batch. Every occurrence of a duplicated ID is rejected. The browser and CLI run the same rules on UTF-8 JSON arrays of up to 2,000 rows and 500 KB per file.
 
 ## Run the interface

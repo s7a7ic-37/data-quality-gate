@@ -1,0 +1,9 @@
+{
+  "name": "artemis-data-quality-gate",
+  "account_id": "671415c7ecfa0bd6ad7e3ae53b1fab88",
+  "compatibility_date": "2026-11-17",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "data-quality.artemislab.co.uk", "custom_domain": true }],
+  "assets": { "directory": "./web" }
+}
