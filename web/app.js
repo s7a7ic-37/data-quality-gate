@@ -1,4 +1,4 @@
-import { asJson, maxFileBytes, readRows, validateBatch } from "./gate.js";
+import { asJson, maxFileBytes, readRows, summarizeBatch, validateBatch } from "./gate.js";
 
 const byId = (id) => document.getElementById(id);
 const datasets = ["customers", "orders"];
@@ -11,6 +11,7 @@ const fileFilter = byId("file-filter");
 const pageSize = 12;
 let revision = 0;
 let report;
+let summary;
 let page = 0;
 
 function showStatus(message, state = "idle") {
@@ -20,6 +21,7 @@ function showStatus(message, state = "idle") {
 
 function clearResult() {
   report = undefined;
+  summary = undefined;
   result.hidden = true;
   review.hidden = true;
   findings.replaceChildren();
@@ -28,12 +30,12 @@ function clearResult() {
 async function loadSample(name) {
   const response = await fetch(`sample/${name}.json`);
   if (!response.ok) throw new Error("The sample batch could not be loaded. Try again or choose two files.");
-  return readRows(await response.arrayBuffer(), `${name}.json`);
+  return response.arrayBuffer();
 }
 
 async function loadFile(file, name) {
   if (file.size > maxFileBytes) throw new Error(`${name}.json exceeds 500 KB.`);
-  return readRows(await file.arrayBuffer(), `${name}.json`);
+  return file.arrayBuffer();
 }
 
 async function checkBatch(source, load) {
@@ -41,10 +43,18 @@ async function checkBatch(source, load) {
   clearResult();
   showStatus(`Checking ${source.toLowerCase()}…`);
   try {
-    const customers = await load("customers", 0);
-    const orders = await load("orders", 1);
+    const customersBytes = await load("customers", 0);
+    const customers = readRows(customersBytes, "customers.json");
+    const ordersBytes = await load("orders", 1);
+    const orders = readRows(ordersBytes, "orders.json");
     if (current !== revision) return;
-    report = validateBatch(customers, orders);
+    const nextReport = validateBatch(customers, orders);
+    const nextSummary = globalThis.crypto?.subtle
+      ? await summarizeBatch(nextReport, { customers: customersBytes, orders: ordersBytes }).catch(() => undefined)
+      : undefined;
+    if (current !== revision) return;
+    report = nextReport;
+    summary = nextSummary;
     showResult(source);
   } catch (error) {
     if (current === revision) showStatus(error.message, "error");
@@ -62,6 +72,7 @@ function showResult(source) {
   }
   const message = report.pass ? "Passed all checks" : "Needs review";
   showStatus(`${message} · ${source}`, report.pass ? "pass" : "hold");
+  byId("export-summary").hidden = !summary;
   result.hidden = false;
   review.hidden = false;
   fileFilter.value = "all";
@@ -117,11 +128,12 @@ function movePage(offset) {
 }
 
 function download(kind) {
-  if (!report) return;
-  const url = URL.createObjectURL(new Blob([asJson(report[kind])], { type: "application/json" }));
+  const data = kind === "summary" ? summary : report?.[kind];
+  if (!data) return;
+  const url = URL.createObjectURL(new Blob([asJson(data)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${kind}-rows.json`;
+  link.download = kind === "summary" ? "validation-summary.json" : `${kind}-rows.json`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -152,6 +164,7 @@ function runSample() {
 byId("run-sample").addEventListener("click", runSample);
 byId("export-accepted").addEventListener("click", () => download("accepted"));
 byId("export-rejected").addEventListener("click", () => download("rejected"));
+byId("export-summary").addEventListener("click", () => download("summary"));
 fileFilter.addEventListener("change", () => { page = 0; showFindings(); });
 byId("previous-page").addEventListener("click", () => movePage(-1));
 byId("next-page").addEventListener("click", () => movePage(1));

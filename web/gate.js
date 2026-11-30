@@ -1,5 +1,7 @@
 export const maxFileBytes = 500_000;
 export const maxRows = 2_000;
+// Bump when the validation rules change.
+const rulesVersion = 1;
 
 const customerId = /^CUS-\d{4}$/;
 const orderId = /^ORD-\d{4}$/;
@@ -42,7 +44,7 @@ export function readRows(bytes, name) {
   const pending = [[rows, 0]];
   while (pending.length) {
     const [value, depth] = pending.pop();
-    if (typeof value === "number" && !Number.isFinite(value)) {
+    if (typeof value === "number" && (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)) {
       throw new Error(`${name} contains a number outside the supported range.`);
     }
     if (value === null || typeof value !== "object") continue;
@@ -119,4 +121,17 @@ export function validateBatch(customers, orders) {
 
 export function asJson(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+export async function summarizeBatch(report, inputBytes) {
+  const inputs = await Promise.all(["customers", "orders"].map(async (role) => {
+    const digest = await crypto.subtle.digest("SHA-256", inputBytes[role]);
+    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return [role, {
+      sha256,
+      accepted: report.accepted[role].length,
+      rejected: report.rejected[role].length,
+    }];
+  }));
+  return { rulesVersion, pass: report.pass, inputs: Object.fromEntries(inputs) };
 }

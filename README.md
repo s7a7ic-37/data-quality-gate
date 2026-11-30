@@ -6,6 +6,8 @@ Check a batch of customers and orders before importing it. Review problems by fi
 
 The check requires valid field types, complete records and unique IDs. An order passes only if its customer passes the same batch. Every occurrence of a duplicated ID is rejected. The browser and CLI run the same rules on UTF-8 JSON arrays of up to 2,000 rows and 500 KB per file.
 
+Use strings for integers outside JavaScript’s safe range, such as 64-bit reference numbers.
+
 ## Run the interface
 
 ```sh
@@ -21,4 +23,10 @@ Use Node.js 24 or newer. The CLI writes JSON to standard output and exits with `
 ```sh
 node scripts/check.js web/sample/customers.json web/sample/orders.json
 npm test
+```
+
+**Download summary** and `--summary` give the same rules version, SHA-256 input hashes, decision and row counts for the exact same file bytes. The summary contains only the dataset roles and validation results. The CLI uses the same exit codes in both modes.
+
+```sh
+node scripts/check.js --summary web/sample/customers.json web/sample/orders.json
 ```

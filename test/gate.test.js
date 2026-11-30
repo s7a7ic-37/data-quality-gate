@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { asJson, maxFileBytes, maxRows, readRows, validateBatch } from "../web/gate.js";
+import { asJson, maxFileBytes, maxRows, readRows, summarizeBatch, validateBatch } from "../web/gate.js";
 
 const encode = (value) => Buffer.from(JSON.stringify(value));
 const rootUrl = new URL("../", import.meta.url);
 const root = fileURLToPath(rootUrl);
 const customersFile = "web/sample/customers.json";
 const ordersFile = "web/sample/orders.json";
-const customers = readRows(readFileSync(new URL(customersFile, rootUrl)), "Customers JSON");
-const orders = readRows(readFileSync(new URL(ordersFile, rootUrl)), "Orders JSON");
+const sample = { customers: readFileSync(new URL(customersFile, rootUrl)), orders: readFileSync(new URL(ordersFile, rootUrl)) };
+const customers = readRows(sample.customers, "Customers JSON");
+const orders = readRows(sample.orders, "Orders JSON");
 const customer = { id: "CUS-0001", name: "Orchard Wholesale", region: "East" };
 const order = { id: "ORD-0001", customerId: customer.id, units: 1, shipDate: "2028-02-29", service: "standard" };
 
@@ -83,6 +85,41 @@ test("rejects malformed files, oversized batches, excessive depth and unsupporte
   assert.throws(() => readRows(Buffer.from("[1e999]"), "Input"), /outside the supported range/);
 });
 
+test("rejects integer magnitudes that can round and keeps the safe boundary, decimals and string IDs", () => {
+  const input = (id) => Buffer.from(`[{"id":"CUS-0001","name":"Orchard Wholesale","region":"East","extra":{"id":${id},"rate":1.25}}]`);
+  for (const id of ["9007199254740992", "9007199254740993", "-9007199254740993"]) {
+    assert.throws(() => readRows(input(id), "Customers JSON"), /outside the supported range/);
+  }
+  for (const [value, expected] of [["9007199254740991", Number.MAX_SAFE_INTEGER], ["\"9007199254740993\"", "9007199254740993"]]) {
+    const result = validateBatch(readRows(input(value), "Customers JSON"), [order]);
+    assert.equal(result.pass, true);
+    assert.deepEqual(result.accepted.customers[0].extra, { id: expected, rate: 1.25 });
+  }
+});
+
+test("summary contains only version, decisions and counts tied to the exact input bytes", async () => {
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const report = validateBatch(customers, orders);
+  const summary = await summarizeBatch(report, sample);
+  assert.deepEqual(summary, {
+    rulesVersion: 1,
+    pass: false,
+    inputs: {
+      customers: { sha256: hash(sample.customers), accepted: 9, rejected: 5 },
+      orders: { sha256: hash(sample.orders), accepted: 12, rejected: 8 },
+    },
+  });
+  assert.equal(asJson(await summarizeBatch(report, sample)), asJson(summary));
+
+  const changed = { ...sample, customers: Buffer.concat([sample.customers, Buffer.from(" ")]) };
+  assert.deepEqual(readRows(changed.customers, "Customers JSON"), customers);
+  assert.notEqual(hash(changed.customers), summary.inputs.customers.sha256);
+  assert.deepEqual(await summarizeBatch(report, changed), {
+    ...summary,
+    inputs: { ...summary.inputs, customers: { ...summary.inputs.customers, sha256: hash(changed.customers) } },
+  });
+});
+
 test("CLI reports deterministic results and fails the gate when rows are rejected", () => {
   const first = runCli(customersFile, ordersFile);
   const second = runCli(customersFile, ordersFile);
@@ -103,4 +140,17 @@ test("CLI separates a clean batch from invalid arguments and files", () => {
   const usage = runCli(customersFile);
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /Usage/);
+});
+
+test("CLI --summary shares the summary encoder and preserves exit codes", async () => {
+  const rejected = runCli("--summary", customersFile, ordersFile);
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.equal(rejected.stdout, asJson(await summarizeBatch(validateBatch(customers, orders), sample)));
+  const accepted = runCli("--summary", "test/clean-customers.json", "test/clean-orders.json");
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(JSON.parse(accepted.stdout).pass, true);
+  const invalid = runCli("--summary", "package.json", ordersFile);
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, "");
+  assert.match(invalid.stderr, /Customers JSON must contain a JSON array/);
 });
