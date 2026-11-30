@@ -74,7 +74,7 @@
     <section class="review panel" id="review" aria-labelledby="review-heading" hidden>
       <div class="review-heading">
         <div>
-          <h2 id="review-heading">Rejected rows</h2>
+          <h2 id="review-heading" tabindex="-1">Rejected rows</h2>
           <p class="muted" id="row-count" role="status"></p>
         </div>
         <div class="filter">
@@ -90,7 +90,7 @@
       <ul class="findings" id="findings"></ul>
       <nav class="pagination" id="pagination" aria-label="Rejected row pages" hidden>
         <button id="previous-page" class="secondary" type="button">Previous</button>
-        <p id="page-label"></p>
+        <p id="page-label" role="status"></p>
         <button id="next-page" class="secondary" type="button">Next</button>
       </nav>
     </section>

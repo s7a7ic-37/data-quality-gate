@@ -110,6 +110,12 @@ function showFindings() {
   byId("page-label").textContent = pages ? `Page ${page + 1} of ${pages}` : "";
 }
 
+function movePage(offset) {
+  page += offset;
+  showFindings();
+  byId("review-heading").focus();
+}
+
 function download(kind) {
   if (!report) return;
   const url = URL.createObjectURL(new Blob([asJson(report[kind])], { type: "application/json" }));
@@ -147,7 +153,7 @@ byId("run-sample").addEventListener("click", runSample);
 byId("export-accepted").addEventListener("click", () => download("accepted"));
 byId("export-rejected").addEventListener("click", () => download("rejected"));
 fileFilter.addEventListener("change", () => { page = 0; showFindings(); });
-byId("previous-page").addEventListener("click", () => { page -= 1; showFindings(); });
-byId("next-page").addEventListener("click", () => { page += 1; showFindings(); });
+byId("previous-page").addEventListener("click", () => movePage(-1));
+byId("next-page").addEventListener("click", () => movePage(1));
 
 runSample();
