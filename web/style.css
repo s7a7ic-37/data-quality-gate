@@ -100,6 +100,8 @@ button:not(:disabled):hover { box-shadow: inset 0 0 0 2px currentColor; }
 .rules { margin-top: .8rem; border-top: 1px solid var(--line); }
 summary { min-height: 44px; padding: .55rem 0; color: var(--accent); font-weight: 650; cursor: pointer; }
 .rules p { margin: .25rem 0 .65rem; }
+.comparison label { display: block; }
+.comparison ul { margin: .25rem 0 .75rem; padding-inline-start: 1.2rem; }
 .rules a { display: block; min-height: 44px; padding-block: .5rem; }
 code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
 

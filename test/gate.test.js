@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { asJson, maxFileBytes, maxRows, readRows, summarizeBatch, validateBatch } from "../web/gate.js";
+import { asJson, compareSummaries, maxFileBytes, maxRows, maxSummaryBytes, readRows, readSummary, summarizeBatch, validateBatch } from "../web/gate.js";
 
 const encode = (value) => Buffer.from(JSON.stringify(value));
 const rootUrl = new URL("../", import.meta.url);
@@ -105,8 +105,14 @@ test("summary contains only version, decisions and counts tied to the exact inpu
     rulesVersion: 1,
     pass: false,
     inputs: {
-      customers: { sha256: hash(sample.customers), accepted: 9, rejected: 5 },
-      orders: { sha256: hash(sample.orders), accepted: 12, rejected: 8 },
+      customers: {
+        sha256: hash(sample.customers), accepted: 9, rejected: 5,
+        issueCounts: { required: 1, type: 1, value: 1, duplicate: 2 },
+      },
+      orders: {
+        sha256: hash(sample.orders), accepted: 12, rejected: 8,
+        issueCounts: { required: 1, type: 1, value: 2, duplicate: 2, "customer-missing": 1, "customer-rejected": 2 },
+      },
     },
   });
   assert.equal(asJson(await summarizeBatch(report, sample)), asJson(summary));
@@ -118,6 +124,67 @@ test("summary contains only version, decisions and counts tied to the exact inpu
     ...summary,
     inputs: { ...summary.inputs, customers: { ...summary.inputs.customers, sha256: hash(changed.customers) } },
   });
+});
+
+test("issue counts count each affected row once per rule", async () => {
+  const records = [{}, { ...customer, name: null, region: null }];
+  const report = validateBatch(records, []);
+  assert.equal(report.rejected.customers.flatMap(row => row.issues).length, 5);
+  const summary = await summarizeBatch(report, { customers: encode(records), orders: encode([]) });
+  assert.equal(summary.inputs.customers.issueCounts.required, 2);
+  assert.equal(summary.inputs.customers.rejected, 2);
+});
+
+test("comparison sees new and resolved relationship issues even when totals and order bytes match", async () => {
+  const before = [customer, { ...customer, id: "CUS-0002", region: "Invalid" }];
+  const after = [customer, { ...customer, id: "CUS-0003", region: "Invalid" }];
+  const orders = [{ ...order, customerId: "CUS-0002" }];
+  const ordersBytes = encode(orders);
+  const earlier = await summarizeBatch(validateBatch(before, orders), { customers: encode(before), orders: ordersBytes });
+  const current = await summarizeBatch(validateBatch(after, orders), { customers: encode(after), orders: ordersBytes });
+  const [customerDiff, orderDiff] = compareSummaries(readSummary(encode(earlier)), current);
+  assert.deepEqual(customerDiff.changes, []);
+  assert.equal(orderDiff.before.sha256, orderDiff.after.sha256);
+  assert.equal(orderDiff.before.accepted, orderDiff.after.accepted);
+  assert.equal(orderDiff.before.rejected, orderDiff.after.rejected);
+  assert.deepEqual(orderDiff.changes, [
+    { code: "customer-missing", previous: 0, count: 1 },
+    { code: "customer-rejected", previous: 1, count: 0 },
+  ]);
+});
+
+test("legacy summaries compare totals with rule counts explicitly unavailable", async () => {
+  const current = await summarizeBatch(validateBatch(customers, orders), sample);
+  const legacy = structuredClone(current);
+  for (const input of Object.values(legacy.inputs)) delete input.issueCounts;
+  const [customerDiff, orderDiff] = compareSummaries(readSummary(encode(legacy)), current);
+  assert.equal(customerDiff.before.accepted, 9);
+  assert.equal(orderDiff.before.rejected, 8);
+  assert.equal(customerDiff.changes, null);
+  assert.equal(orderDiff.changes, null);
+});
+
+test("comparison rejects malformed, oversized, different-version and impossible summaries", async () => {
+  const good = await summarizeBatch(validateBatch(customers, orders), sample);
+  assert.throws(() => readSummary(Buffer.alloc(maxSummaryBytes + 1)), /exceeds 4 KB/);
+  assert.throws(() => readSummary(Buffer.of(0xff)), /valid UTF-8 JSON/);
+  assert.throws(() => readSummary(encode({ ...good, rulesVersion: 9 })), /different rules version/);
+  const edits = [
+    summary => { summary.pass = true; },
+    summary => { summary.inputs.customers.sha256 += "\n"; },
+    summary => { summary.inputs.customers.accepted = 2000; },
+    summary => { summary.inputs.customers.issueCounts.duplicate = 6; },
+    summary => { summary.inputs.customers.issueCounts.required = 1.5; },
+    summary => { summary.inputs.customers.issueCounts["customer-missing"] = 1; },
+    summary => { delete summary.inputs.customers.issueCounts; },
+    summary => { summary.inputs.orders.fileName = "raw-file.json"; },
+    summary => { summary.inputs.orders = {}; },
+  ];
+  for (const change of edits) {
+    const broken = structuredClone(good);
+    change(broken);
+    assert.throws(() => readSummary(encode(broken)), /valid Data Quality Gate summary/);
+  }
 });
 
 test("CLI reports deterministic results and fails the gate when rows are rejected", () => {

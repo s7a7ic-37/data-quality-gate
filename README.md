@@ -16,6 +16,8 @@ python -m http.server 4240 --bind 127.0.0.1 --directory web
 
 Open [localhost](http://127.0.0.1:4240). The sample loads on open and shows 21 accepted and 13 rejected rows. You can also check your own files. Files are processed in the browser and stay on your device.
 
+After checking a batch, open **Compare with an earlier run** and choose a downloaded summary. The comparison shows totals and affected rows by rule for each dataset. Older summaries can be compared by totals.
+
 ## Check a batch in a script
 
 Use Node.js 24 or newer. The CLI writes JSON to standard output and exits with `0` for a clean batch, `1` when any row is rejected or `2` when input cannot be read or parsed. The command below exits with `1` for the sample.
@@ -25,7 +27,7 @@ node scripts/check.js web/sample/customers.json web/sample/orders.json
 npm test
 ```
 
-**Download summary** and `--summary` give the same rules version, SHA-256 input hashes, decision and row counts for the exact same file bytes. The summary contains only the dataset roles and validation results. The CLI uses the same exit codes in both modes.
+**Download summary** and `--summary` give the same rules version, SHA-256 input hashes, decision and counts for the exact same file bytes. Each rule counts an affected row once. The summary contains only the dataset roles and validation results. The CLI uses the same exit codes in both modes.
 
 ```sh
 node scripts/check.js --summary web/sample/customers.json web/sample/orders.json

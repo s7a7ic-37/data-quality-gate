@@ -1,4 +1,4 @@
-import { asJson, maxFileBytes, readRows, summarizeBatch, validateBatch } from "./gate.js";
+import { asJson, compareSummaries, maxFileBytes, maxSummaryBytes, readRows, readSummary, summarizeBatch, validateBatch } from "./gate.js";
 
 const byId = (id) => document.getElementById(id);
 const datasets = ["customers", "orders"];
@@ -8,8 +8,17 @@ const review = byId("review");
 const status = byId("status");
 const findings = byId("findings");
 const fileFilter = byId("file-filter");
+const comparison = byId("comparison");
+const earlierFile = byId("earlier-file");
+const comparisonStatus = byId("comparison-status");
+const comparisonOutput = byId("comparison-output");
+const ruleLabels = {
+  required: "Missing field", type: "Wrong type", value: "Invalid value", duplicate: "Duplicate ID",
+  "customer-missing": "Missing customer", "customer-rejected": "Rejected customer",
+};
 const pageSize = 12;
 let revision = 0;
+let comparisonRequest = 0;
 let report;
 let summary;
 let page = 0;
@@ -25,6 +34,12 @@ function clearResult() {
   result.hidden = true;
   review.hidden = true;
   findings.replaceChildren();
+  comparisonRequest++;
+  comparison.hidden = true;
+  comparison.open = false;
+  earlierFile.value = "";
+  comparisonStatus.textContent = "";
+  comparisonOutput.replaceChildren();
 }
 
 async function loadSample(name) {
@@ -73,6 +88,7 @@ function showResult(source) {
   const message = report.pass ? "Passed all checks" : "Needs review";
   showStatus(`${message} · ${source}`, report.pass ? "pass" : "hold");
   byId("export-summary").hidden = !summary;
+  comparison.hidden = !summary;
   result.hidden = false;
   review.hidden = false;
   fileFilter.value = "all";
@@ -139,6 +155,55 @@ function download(kind) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
+
+function comparedRole({ role, before, after, changes }) {
+  const group = document.createElement("section");
+  const heading = document.createElement("h3");
+  heading.textContent = role === "customers" ? "Customers" : "Orders";
+  const totals = document.createElement("p");
+  totals.textContent = `Accepted ${before.accepted} → ${after.accepted} · Rejected ${before.rejected} → ${after.rejected}`;
+  group.append(heading, totals);
+  if (changes?.length) {
+    const list = document.createElement("ul");
+    for (const { code, previous, count } of changes) {
+      const item = document.createElement("li");
+      let change = count > previous ? "Increased" : "Decreased";
+      if (previous === 0) change = "New";
+      if (count === 0) change = "Resolved";
+      item.textContent = `${ruleLabels[code]} · ${previous} → ${count} · ${change}`;
+      list.append(item);
+    }
+    group.append(list);
+  } else if (changes) {
+    const unchanged = document.createElement("p");
+    unchanged.textContent = "No rule count changes.";
+    group.append(unchanged);
+  }
+  return group;
+}
+
+earlierFile.addEventListener("change", async () => {
+  const request = ++comparisonRequest;
+  const current = summary;
+  const file = earlierFile.files[0];
+  comparisonOutput.replaceChildren();
+  comparisonStatus.textContent = "";
+  if (!file || !current) return;
+
+  comparisonStatus.textContent = "Reading earlier summary…";
+  try {
+    if (file.size > maxSummaryBytes) throw new Error("Earlier summary exceeds 4 KB.");
+    const earlier = readSummary(await file.arrayBuffer());
+    if (request !== comparisonRequest) return;
+    const roles = compareSummaries(earlier, current);
+    comparisonStatus.textContent = roles[0].changes === null
+      ? "Earlier summary loaded. Earlier rule counts are unavailable."
+      : "Earlier → current. Rule counts show affected rows.";
+    comparisonOutput.replaceChildren(...roles.map(comparedRole));
+  } catch (error) {
+    if (request === comparisonRequest) comparisonStatus.textContent = error.message;
+  }
+});
 
 byId("batch-form").addEventListener("submit", (event) => {
   event.preventDefault();

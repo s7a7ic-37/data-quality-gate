@@ -68,6 +68,13 @@
             <button id="export-rejected" class="secondary" type="button">Download rejected</button>
             <button id="export-summary" class="secondary" type="button" hidden>Download summary</button>
           </div>
+          <details class="rules comparison" id="comparison" hidden>
+            <summary>Compare with an earlier run</summary>
+            <label for="earlier-file">Earlier summary file</label>
+            <input type="file" id="earlier-file" accept=".json,application/json">
+            <p id="comparison-status" class="muted" role="status"></p>
+            <div id="comparison-output"></div>
+          </details>
         </div>
       </section>
     </div>

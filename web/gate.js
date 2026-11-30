@@ -1,7 +1,14 @@
 export const maxFileBytes = 500_000;
 export const maxRows = 2_000;
+export const maxSummaryBytes = 4_096;
 // Bump when the validation rules change.
 const rulesVersion = 1;
+const roles = ["customers", "orders"];
+const fieldRules = ["required", "type", "value", "duplicate"];
+const issueRules = {
+  customers: fieldRules,
+  orders: [...fieldRules, "customer-missing", "customer-rejected"],
+};
 
 const customerId = /^CUS-\d{4}$/;
 const orderId = /^ORD-\d{4}$/;
@@ -124,14 +131,68 @@ export function asJson(value) {
 }
 
 export async function summarizeBatch(report, inputBytes) {
-  const inputs = await Promise.all(["customers", "orders"].map(async (role) => {
+  const inputs = await Promise.all(roles.map(async (role) => {
     const digest = await crypto.subtle.digest("SHA-256", inputBytes[role]);
     const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    const issueCounts = Object.fromEntries(issueRules[role].map(code => [code, 0]));
+    for (const row of report.rejected[role]) {
+      for (const code of new Set(row.issues.map(issue => issue.code))) issueCounts[code]++;
+    }
     return [role, {
       sha256,
       accepted: report.accepted[role].length,
       rejected: report.rejected[role].length,
+      issueCounts,
     }];
   }));
   return { rulesVersion, pass: report.pass, inputs: Object.fromEntries(inputs) };
+}
+
+function hasKeys(value, keys) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+const isCount = (value, max) => Number.isInteger(value) && value >= 0 && value <= max;
+
+export function readSummary(bytes) {
+  if (bytes.byteLength > maxSummaryBytes) throw new Error("Earlier summary exceeds 4 KB.");
+  let summary;
+  try {
+    summary = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error("Earlier summary must contain valid UTF-8 JSON.");
+  }
+  const invalid = new Error("Choose a valid Data Quality Gate summary.");
+  if (!hasKeys(summary, ["rulesVersion", "pass", "inputs"]) || !hasKeys(summary.inputs, roles)) throw invalid;
+  if (summary.rulesVersion !== rulesVersion) throw new Error("Earlier summary uses a different rules version.");
+
+  const detailed = roles.some(role => Object.hasOwn(summary.inputs[role] ?? {}, "issueCounts"));
+  const fields = detailed ? ["sha256", "accepted", "rejected", "issueCounts"] : ["sha256", "accepted", "rejected"];
+  for (const role of roles) {
+    const input = summary.inputs[role];
+    if (!hasKeys(input, fields) || typeof input.sha256 !== "string" || input.sha256.length !== 64 || !/^[a-f0-9]{64}$/.test(input.sha256) ||
+        !isCount(input.accepted, maxRows) || !isCount(input.rejected, maxRows - input.accepted)) throw invalid;
+    if (detailed) {
+      const counts = input.issueCounts;
+      if (!hasKeys(counts, issueRules[role]) || !Object.values(counts).every(count => isCount(count, input.rejected)) ||
+          Object.values(counts).reduce((total, count) => total + count, 0) < input.rejected) throw invalid;
+    }
+  }
+  const allAccepted = roles.every(role => summary.inputs[role].rejected === 0);
+  if (summary.pass !== allAccepted) throw invalid;
+  return summary;
+}
+
+export function compareSummaries(earlier, current) {
+  return roles.map(role => {
+    const before = earlier.inputs[role];
+    const after = current.inputs[role];
+    const changes = before.issueCounts ? issueRules[role].flatMap(code => {
+      const previous = before.issueCounts[code];
+      const count = after.issueCounts[code];
+      return previous === count ? [] : [{ code, previous, count }];
+    }) : null;
+    return { role, before, after, changes };
+  });
 }
