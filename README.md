@@ -27,8 +27,14 @@ node scripts/check.js web/sample/customers.json web/sample/orders.json
 npm test
 ```
 
-**Download summary** and `--summary` give the same rules version, SHA-256 input hashes, decision and counts for the exact same file bytes. Each rule counts an affected row once. The summary contains only the dataset roles and validation results. The CLI uses the same exit codes in both modes.
+**Download summary** and `--summary` give the same rules version, SHA-256 input hashes, decision and counts for the exact same file bytes. Each rule counts an affected row once. The summary contains only the dataset roles and validation results.
 
 ```sh
 node scripts/check.js --summary web/sample/customers.json web/sample/orders.json
+```
+
+Use `--compare` with a saved summary to get the same per-dataset comparison as the browser. Older summaries compare totals and return `changes: null`. Exit codes still reflect the current batch. An invalid earlier summary exits with `2`.
+
+```sh
+node scripts/check.js --compare earlier-summary.json customers.json orders.json
 ```

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { asJson, compareSummaries, maxFileBytes, maxRows, maxSummaryBytes, readRows, readSummary, summarizeBatch, validateBatch } from "../web/gate.js";
@@ -19,6 +21,21 @@ const order = { id: "ORD-0001", customerId: customer.id, units: 1, shipDate: "20
 
 function runCli(...paths) {
   return spawnSync(process.execPath, ["scripts/check.js", ...paths], { cwd: root, encoding: "utf8" });
+}
+
+function scratchFiles(test) {
+  const directory = mkdtempSync(join(tmpdir(), "quality-compare-"));
+  const created = [];
+  test.after(() => {
+    for (const file of created) unlinkSync(file);
+    rmdirSync(directory);
+  });
+  return (name, bytes) => {
+    const file = join(directory, name);
+    writeFileSync(file, bytes);
+    created.push(file);
+    return file;
+  };
 }
 
 test("sample decisions and ordered exports are identical on repeat runs", () => {
@@ -135,14 +152,15 @@ test("issue counts count each affected row once per rule", async () => {
   assert.equal(summary.inputs.customers.rejected, 2);
 });
 
-test("comparison sees new and resolved relationship issues even when totals and order bytes match", async () => {
+test("browser and CLI find new and resolved relationship issues even when totals and order bytes match", async (test) => {
   const before = [customer, { ...customer, id: "CUS-0002", region: "Invalid" }];
   const after = [customer, { ...customer, id: "CUS-0003", region: "Invalid" }];
   const orders = [{ ...order, customerId: "CUS-0002" }];
   const ordersBytes = encode(orders);
   const earlier = await summarizeBatch(validateBatch(before, orders), { customers: encode(before), orders: ordersBytes });
   const current = await summarizeBatch(validateBatch(after, orders), { customers: encode(after), orders: ordersBytes });
-  const [customerDiff, orderDiff] = compareSummaries(readSummary(encode(earlier)), current);
+  const comparison = compareSummaries(readSummary(encode(earlier)), current);
+  const [customerDiff, orderDiff] = comparison;
   assert.deepEqual(customerDiff.changes, []);
   assert.equal(orderDiff.before.sha256, orderDiff.after.sha256);
   assert.equal(orderDiff.before.accepted, orderDiff.after.accepted);
@@ -151,9 +169,19 @@ test("comparison sees new and resolved relationship issues even when totals and 
     { code: "customer-missing", previous: 0, count: 1 },
     { code: "customer-rejected", previous: 1, count: 0 },
   ]);
+
+  const write = scratchFiles(test);
+  const args = ["--compare", write("earlier.json", encode(earlier)), write("customers.json", encode(after)), write("orders.json", ordersBytes)];
+  const first = runCli(...args);
+  const repeat = runCli(...args);
+  assert.equal(first.status, 1, first.stderr);
+  assert.equal(first.stdout, asJson({ rulesVersion: current.rulesVersion, pass: current.pass, comparison }));
+  assert.equal(repeat.status, 1, repeat.stderr);
+  assert.equal(repeat.stdout, first.stdout);
+  assert.doesNotMatch(first.stdout, /Orchard Wholesale|CUS-0002|ORD-0001|"record"|"customerId"|"shipDate"|customers\.json/);
 });
 
-test("legacy summaries compare totals with rule counts explicitly unavailable", async () => {
+test("legacy summaries compare totals with rule counts explicitly unavailable", async (test) => {
   const current = await summarizeBatch(validateBatch(customers, orders), sample);
   const legacy = structuredClone(current);
   for (const input of Object.values(legacy.inputs)) delete input.issueCounts;
@@ -162,6 +190,15 @@ test("legacy summaries compare totals with rule counts explicitly unavailable", 
   assert.equal(orderDiff.before.rejected, 8);
   assert.equal(customerDiff.changes, null);
   assert.equal(orderDiff.changes, null);
+
+  const prior = scratchFiles(test)("legacy.json", encode(legacy));
+  const accepted = runCli("--compare", prior, "test/clean-customers.json", "test/clean-orders.json");
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const report = JSON.parse(accepted.stdout);
+  assert.equal(report.pass, true);
+  assert.deepEqual(report.comparison.map(({ before, after, changes }) => [before.accepted, after.accepted, changes]), [
+    [9, 1, null], [12, 1, null],
+  ]);
 });
 
 test("comparison rejects malformed, oversized, different-version and impossible summaries", async () => {
@@ -220,4 +257,31 @@ test("CLI --summary shares the summary encoder and preserves exit codes", async 
   assert.equal(invalid.status, 2);
   assert.equal(invalid.stdout, "");
   assert.match(invalid.stderr, /Customers JSON must contain a JSON array/);
+});
+
+test("CLI --compare rejects invalid inputs and reports earlier file failures without paths", async (test) => {
+  const write = scratchFiles(test);
+  const earlier = await summarizeBatch(validateBatch(customers, orders), sample);
+  const good = write("earlier.json", encode(earlier));
+  const invalid = [
+    [write("bad.json", Buffer.from("[}")), /valid UTF-8 JSON/],
+    [write("different-rules.json", encode({ ...earlier, rulesVersion: 9 })), /different rules version/],
+    [write("large.json", Buffer.alloc(maxSummaryBytes + 1)), /exceeds 4 KB/],
+    [good + ".missing", /Could not read the earlier summary file/],
+  ];
+  for (const [path, message] of invalid) {
+    const result = runCli("--compare", path, customersFile, ordersFile);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, message);
+    assert.ok(!result.stderr.includes(path));
+  }
+  const currentInvalid = runCli("--compare", good, "package.json", ordersFile);
+  assert.equal(currentInvalid.status, 2);
+  assert.equal(currentInvalid.stdout, "");
+  assert.match(currentInvalid.stderr, /Customers JSON must contain a JSON array/);
+  const usage = runCli("--compare", good, customersFile);
+  assert.equal(usage.status, 2);
+  assert.equal(usage.stdout, "");
+  assert.match(usage.stderr, /Usage/);
 });
